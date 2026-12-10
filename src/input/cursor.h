@@ -162,6 +162,12 @@ namespace umbriel {
       }
     };
 
+    // Whether the cursor is visible, hidden, or disabled. A cursor that is hidden, but not disabled, holds its pointer
+    // focus. A disabled cursor, however, will release it's focus. `CursorVisibility::Hidden` is used by the inactivity
+    // timer (`hide_timeout_ms`) so as to hide the cursor, but not drop it's focus, after the inactivity timeout has
+    // been triggered.
+    enum class CursorVisibility : uint8_t { Visible, Hidden, Disabled };
+
   public:
     explicit Cursor(Server& server);
     ~Cursor();
@@ -170,7 +176,7 @@ namespace umbriel {
     Cursor& operator=(const Cursor&) = delete;
 
     wlr_cursor* wlr() const { return m_cursor; }
-    bool visible() const { return !m_cursorHidden; }
+    bool visible() const { return m_cursorVisibility == CursorVisibility::Visible; }
     // Re-sends the pointer to the cursor effect after outputs were added, moved or removed. wlr_cursor must have
     // clamped the pointer onto the new layout first.
     void handleOutputLayoutChange();
@@ -212,7 +218,11 @@ namespace umbriel {
     void setCursorSurface(wlr_surface* surface, int32_t hotspotX, int32_t hotspotY, wl_client* owner);
     void setXcursor(const char* name);
     void noteActivity();
+    // Cursor hidden due to inactivity timer, focus is kept, but cursor is no
+    // longer drawn to the screen.
     void hideCursor();
+    // Cursor disabled entirely, focus is released and no cursor is drawn to the screen.
+    void disableCursor();
     bool beginMove(View* view, uint32_t button, bool deferUntilThreshold = false);
     // An edge drag takes `edges` as tiledEdgeAtPointer resolved them.
     bool beginResize(View* view, uint32_t edges, uint32_t button, bool edgeDrag = false);
@@ -355,6 +365,7 @@ namespace umbriel {
         View* view, wlr_surface** surface, double* sx, double* sy, LayerSurface** layer, double oldX, double oldY,
         SceneHit* hit = nullptr
     );
+    void applyCursorHide(CursorVisibility mode);
     // Whether focus stays put while the pointer rests over `view`: a confinement the keyboard escaped, or a parent of
     // the focused transient (except after an explicit strip scroll revealed the parent).
     bool hoverKeepsFocus(View& view, bool afterStripScroll) const;
@@ -544,8 +555,8 @@ namespace umbriel {
     bool m_sceneRefocusPending = false;
     wl_event_source* m_sceneRefocusIdle = nullptr;
     bool m_compositorOwnsCursor = false;
-    bool m_cursorHidden = false;
     bool m_placedOnOutput = false;
+    CursorVisibility m_cursorVisibility = CursorVisibility::Visible;
     std::string m_compositorCursorName;
     // What the focused client last asked the cursor to be, replayed when a
     // compositor override ends. Wayland scopes a cursor to the pointer focus,

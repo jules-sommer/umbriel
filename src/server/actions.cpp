@@ -606,7 +606,7 @@ namespace umbriel {
     }
 
     bool actionCursorHide(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
-      server.cursor()->hideCursor();
+      server.cursor()->disableCursor();
       return true;
     }
 
@@ -2244,10 +2244,8 @@ namespace umbriel {
       if (View* focused = destination->focusedView(); focused != nullptr && focused->mapped()) {
         server.focusView(focused, FocusReason::Gesture);
         finishWorkspaceTransfer(server, *focused);
-      } else if (
-          Output* output = group->output();
-          output != nullptr && output != server.outputFromWlr(server.preferredOutput())
-      ) {
+      } else if (Output* output = group->output();
+                 output != nullptr && output != server.outputFromWlr(server.preferredOutput())) {
         warpToOutputCenter(server, *output);
       }
       return true;

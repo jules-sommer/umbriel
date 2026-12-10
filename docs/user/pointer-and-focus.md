@@ -65,7 +65,7 @@ hide_on_touch = true
 | `hide_on_touch`    | `true`  | Hide the cursor while using the touchscreen.                      |
 
 - Set `hardware_cursor = false` if the cursor flickers or disappears.
-- A hidden cursor releases hover, so the window under it stops showing hover state until the pointer moves. Games that lock the pointer keep it.
+- If `hide_timeout_ms` is > 0 and the cursor is hidden due to inactivity, after `hide_timeout_ms` has elapsed with *no* cursor movement, the window under the cursor will *keep* it's hover state. A tooltip under an inactive cursor therefore stays open. If `hide_when_typing` or `hide_on_touch` are enabled, a cursor being hidden due to typing or touch input will *not* retain it's hover state. Therefore, the window under it will stop showing hover state, until the pointer moves again. The action `cursor-hide` will also *not* retain it's hover state, like `hide_when_typing` and `hide_on_touch`. Games that lock the pointer keep it either way.
 - `follows_focus` moves the cursor to the window's center on keyboard focus changes, keyboard window moves, and activation from the desktop shell. New windows, an application activating one of its open windows, pointer-driven focus, gestures, and the replacement focus after a close do not move it.
 - `warp_on_open` moves the cursor to the center of a new window that takes focus as it opens, so a window opened from a launcher on another output brings the pointer along. Windows that open without focus, attached dialogs (focus goes to their parent), and windows opened while a button is held do not move it. Leave it off to keep the pointer on a dock or panel between launches.
 - `window-focus-warp <id>` always moves the cursor.

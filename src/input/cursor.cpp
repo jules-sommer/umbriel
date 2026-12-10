@@ -296,8 +296,8 @@ namespace umbriel {
     if (InputCapture* capture = m_server->inputCapture(); capture != nullptr && (capture->capabilities() & 2U) != 0) {
       return;
     }
-    if (m_cursorHidden) {
-      m_cursorHidden = false;
+    if (visible()) {
+      m_cursorVisibility = CursorVisibility::Visible;
       forwardEffectPointer();
       if (m_compositorOwnsCursor) {
         setXcursor(m_compositorCursorName.c_str());
@@ -311,7 +311,7 @@ namespace umbriel {
 
   void Cursor::noteTyping() {
     if (config().input.cursor.hideWhenTyping) {
-      hideCursor();
+      disableCursor();
     }
   }
 
@@ -321,8 +321,8 @@ namespace umbriel {
       if (m_hideTimer != nullptr) {
         wl_event_source_timer_update(m_hideTimer, 0);
       }
-      if (m_cursorHidden) {
-        m_cursorHidden = false;
+      if (!visible()) {
+        m_cursorVisibility = CursorVisibility::Visible;
         forwardEffectPointer();
         if (m_compositorOwnsCursor) {
           setXcursor(m_compositorCursorName.c_str());
@@ -339,28 +339,35 @@ namespace umbriel {
         return;
       }
     }
-    if (!m_cursorHidden) {
+    if (visible()) {
       wl_event_source_timer_update(m_hideTimer, timeoutMs);
     }
   }
 
-  void Cursor::hideCursor() {
+  void Cursor::hideCursor() { applyCursorHide(CursorVisibility::Hidden); }
+  void Cursor::disableCursor() { applyCursorHide(CursorVisibility::Disabled); }
+
+  void Cursor::applyCursorHide(CursorVisibility mode) {
     // Detaching the cursor surface in the middle of an implicit pointer grab
     // disrupts simultaneous mouse and keyboard input in games and other
     // interactive clients. The release restarts the inactivity timer, and a
     // later keypress can hide the cursor normally.
-    if (m_cursorHidden || m_server->seat()->wlr()->pointer_state.button_count != 0) {
+    if (m_cursorVisibility == CursorVisibility::Disabled
+        || (m_cursorVisibility == mode)
+        || m_server->seat()->wlr()->pointer_state.button_count != 0) {
       return;
     }
-    m_cursorHidden = true;
-    m_server->notePointerHover(nullptr);
-    forwardEffectPointer();
-    wlr_cursor_set_surface(m_cursor, nullptr, 0, 0);
-    // An invisible cursor must not keep a client looking pointed at: drop pointer focus so the surface under it
-    // receives leave and stops drawing hover state. A pointer constraint (a game's lock or confinement) owns that
-    // focus instead: clearing it would strand the lock and churn leave/enter on every hide, so setPointerFocus keeps
-    // focus on the constrained surface while hidden.
-    if (m_activeConstraint == nullptr) {
+    if (m_cursorVisibility == CursorVisibility::Visible) {
+      m_server->notePointerHover(nullptr);
+      forwardEffectPointer();
+      wlr_cursor_set_surface(m_cursor, nullptr, 0, 0);
+    }
+    m_cursorVisibility = mode;
+    // Hidden (inactivity) keeps pointer focus so the client under the cursor keeps its hover state and tooltips.
+    // Disabled must not leave a client looking pointed at: drop focus so the surface under it receives leave. A pointer
+    // constraint (a game's lock or confinement) owns that focus instead: clearing it would strand the lock and churn
+    // leave/enter on every hide, so setPointerFocus keeps focus on the constrained surface while hidden.
+    if (mode == CursorVisibility::Disabled && m_activeConstraint == nullptr) {
       clearPointerFocus();
     }
   }
@@ -370,7 +377,7 @@ namespace umbriel {
       output->zoom().pointerMoved(m_cursor->x, m_cursor->y);
     }
     if (m_server->effects().cursorEffectActive()) {
-      m_server->effects().pointerMoved(m_cursor->x, m_cursor->y, !m_cursorHidden);
+      m_server->effects().pointerMoved(m_cursor->x, m_cursor->y, visible());
     }
   }
 
@@ -825,7 +832,7 @@ namespace umbriel {
   void Cursor::warpTo(double lx, double ly, bool allowFocusChange) {
     // A compositor warp is not pointer activity: a cursor hidden by typing or inactivity stays hidden at its new
     // position until the user touches a pointing device.
-    if (!m_cursorHidden) {
+    if (visible()) {
       noteActivity();
     }
     const double oldX = m_cursor->x;
@@ -1106,7 +1113,7 @@ namespace umbriel {
     if (captured) {
       cancelHotCorner();
       clearPointerFocus();
-      hideCursor();
+      disableCursor();
     } else {
       noteActivity();
       refreshPointerFocus();
@@ -1607,7 +1614,7 @@ namespace umbriel {
     // The same gates as hover: grabs, lock, exclusive layers, and the overview keep their focus.
     wlr_seat* seat = m_server->seat()->wlr();
     if (!isPassthrough()
-        || m_cursorHidden
+        || !visible()
         || seat->drag != nullptr
         || seat->pointer_state.button_count != 0
         || wlr_seat_pointer_has_grab(seat)
@@ -1631,7 +1638,7 @@ namespace umbriel {
     wlr_seat* seat = m_server->seat()->wlr();
     const InputCapture* capture = m_server->inputCapture();
     if (!isPassthrough()
-        || m_cursorHidden
+        || !visible()
         || seat->drag != nullptr
         || seat->pointer_state.button_count != 0
         || wlr_seat_pointer_has_grab(seat)
@@ -1672,10 +1679,15 @@ namespace umbriel {
   }
 
   void Cursor::setPointerFocus(wlr_surface* surface, double sx, double sy, uint32_t timeMsec) {
-    // Compositor warps and refreshes run while the cursor is hidden; none of them may hand pointer focus to the
-    // surface under the invisible cursor. The constrained surface is the exception: the locking client keeps its
-    // focus across hides so the lock is not stranded, but a warp elsewhere still releases it.
-    if (m_cursorHidden && (m_activeConstraint == nullptr || surface != m_activeConstraint->surface)) {
+    // Compositor warps and refreshes run while the cursor is hidden; none of them may hand pointer focus to a new
+    // surface under the invisible cursor. A cursor hidden by inactivity keeps focus on the surface it already had, so
+    // hover state and tooltips survive; a disabled cursor holds none. The constrained surface is the exception in
+    // either state: the locking client keeps its focus so the lock is not stranded, but a warp elsewhere releases it.
+    const bool constrained = m_activeConstraint != nullptr && surface == m_activeConstraint->surface;
+    const bool keptWhileHidden = m_cursorVisibility == CursorVisibility::Hidden
+        && surface != nullptr
+        && surface == m_server->seat()->wlr()->pointer_state.focused_surface;
+    if (!visible() && !constrained && !keptWhileHidden) {
       clearPointerFocus();
       return;
     }
@@ -1739,7 +1751,7 @@ namespace umbriel {
     scheduleSceneRefocus();
     wlr_seat* seat = m_server->seat()->wlr();
     if (output == nullptr
-        || m_cursorHidden
+        || m_cursorVisibility == CursorVisibility::Disabled
         || std::ranges::any_of(m_tools, [](const auto& tool) { return tool->inProximity; })
         || wlr_output_layout_output_at(m_server->outputLayout(), m_cursor->x, m_cursor->y) != output->wlr()) {
       return;
@@ -1852,12 +1864,10 @@ namespace umbriel {
         const char* name = "default";
         if (hit->part == SsdFramePart::Resize) {
           name = wlr_xcursor_get_resize_name(static_cast<enum wlr_edges>(hit->edges));
-        } else if (
-            !hit->view->blocked()
-            && (hit->part == SsdFramePart::Close
-                || hit->part == SsdFramePart::Minimize
-                || (hit->part == SsdFramePart::Maximize && hit->view->ssdFrame()->maximizeEnabled()))
-        ) {
+        } else if (!hit->view->blocked()
+                   && (hit->part == SsdFramePart::Close
+                       || hit->part == SsdFramePart::Minimize
+                       || (hit->part == SsdFramePart::Maximize && hit->view->ssdFrame()->maximizeEnabled()))) {
           name = "pointer";
         }
         setCompositorCursor(name != nullptr ? name : "default");

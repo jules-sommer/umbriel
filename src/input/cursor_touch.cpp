@@ -65,7 +65,7 @@ namespace umbriel {
     m_server->cancelModifierTap();
     m_server->touchDevices().remap();
     if (config().input.cursor.hideOnTouch) {
-      hideCursor();
+      disableCursor();
     }
 
     double lx = 0;

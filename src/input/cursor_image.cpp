@@ -58,7 +58,7 @@ namespace umbriel {
       setXcursor(m_clientCursorShape.c_str());
       return;
     }
-    if (!m_cursorHidden) {
+    if (visible()) {
       wlr_cursor_set_surface(m_cursor, surface, hotspotX, hotspotY);
     }
     m_activeXcursorManager = nullptr;
@@ -88,7 +88,7 @@ namespace umbriel {
       setXcursor(m_clientCursorShape.c_str());
       return;
     }
-    if (!m_cursorHidden) {
+    if (visible()) {
       wlr_cursor_set_surface(m_cursor, m_clientCursorSurface, m_clientCursorHotspotX, m_clientCursorHotspotY);
     }
     m_activeXcursorManager = nullptr;
@@ -183,7 +183,7 @@ namespace umbriel {
 
     m_clientCursorShape.clear();
     if (!m_compositorOwnsCursor) {
-      if (wasPromoted && !m_cursorHidden) {
+      if (wasPromoted && visible()) {
         wlr_cursor_set_surface(m_cursor, m_clientCursorSurface, m_clientCursorHotspotX, m_clientCursorHotspotY);
       }
       m_activeXcursorManager = nullptr;
@@ -191,7 +191,7 @@ namespace umbriel {
     }
     // wlroots paces a visible raw surface. When Umbriel has detached it for a
     // compositor override or cursor hiding, complete Xwayland's callback here.
-    if (m_compositorOwnsCursor || m_cursorHidden) {
+    if (m_compositorOwnsCursor || !visible()) {
       finishClientCursorFrame();
     }
   }
@@ -275,7 +275,7 @@ namespace umbriel {
   }
 
   void Cursor::setXcursor(const char* name) {
-    if (!m_cursorHidden) {
+    if (visible()) {
       wlr_cursor_set_xcursor(m_cursor, m_xcursorManager, name);
     }
     m_activeXcursorManager = m_xcursorManager;
